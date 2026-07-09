@@ -12,7 +12,7 @@ from .spreadsheet import SpreadsheetRow, read_xls_rows
 
 
 DEFAULT_LESION_PROMPT = (
-    "Enthält der Befund eine läsion?. Antworte ausschließlich mit yes oder no."
+    "Enthält der Befund eine läsion?. Antworte ausschließlich mit ja oder nein."
 )
 
 
