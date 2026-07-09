@@ -44,7 +44,7 @@ To classify each row of a legacy `.xls` workbook through the remote Ollama
 generate API and write a returned workbook with an added yes/no column:
 
 ```bash
-report-parser ~/Desktop/Brand_Kolon.xls \
+report-parser ~/Desktop/Kolonoskopien.xls \
   --raw-prompt \
   --transport ssh-curl \
   --ssh-host gs-02 \
