@@ -12,7 +12,7 @@ from .spreadsheet import SpreadsheetRow, read_xls_rows
 
 
 DEFAULT_LESION_PROMPT = (
-    "Enthält der Befund eine läsion?. Antworte ausschließlich mit ja oder nein."
+    "Enthält der Befund eine läsion > 20 mm oder > 2 cm?. Antworte ausschließlich mit ja oder nein."
 )
 
 
@@ -116,7 +116,7 @@ def normalize_yes_no_response(response: str) -> str:
         return "ja"
     if first_token in {"no", "nein", "false", "0"}:
         return "nein"
-    return "unknown"
+    return "unbekannt"
 
 
 def _line_result_from_completion(
