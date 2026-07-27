@@ -44,7 +44,7 @@ To classify each row of a legacy `.xls` workbook through the remote Ollama
 generate API and write a returned workbook with an added yes/no column:
 
 ```bash
-report-parser ~/Desktop/Kolonoskopien.xls \
+report-parser ~/Desktop/Name.xls \
   --raw-prompt \
   --transport ssh-curl \
   --ssh-host gs-02 \
@@ -55,7 +55,7 @@ report-parser ~/Desktop/Kolonoskopien.xls \
   --result-column-header lesion
 ```
 
-The default output path is `~/Desktop/Brand_Kolon_with_results.xls`. Use
+The default output path is `~/Desktop/Name_With_Results.xls`. Use
 `--xls-column A` or `--xls-column 1` if only one workbook column contains the
 report text; otherwise each row is joined into the prompt.
 
