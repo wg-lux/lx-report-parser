@@ -11,8 +11,14 @@ from ._rust import (
     extract_report_sections,
     normalize_report_text,
 )
-from .client import LLMClient, LLMCompletion, LLMConfig, build_llm_client
-from .models import LLMMetadata, ReportParseResult, ReportSummaryTableRow
+from .client import (
+    LLMClient,
+    LLMCompletion,
+    LLMConfig,
+    build_llm_client,
+    completion_metadata,
+)
+from .models import ReportParseResult, ReportSummaryTableRow
 
 
 SYSTEM_PROMPT = (
@@ -113,24 +119,5 @@ def structure_llm_response(
         result.report_name = report_name
 
     if completion is not None:
-        usage = completion.usage or {}
-        result.llm = LLMMetadata(
-            provider=completion.provider,
-            model=completion.model,
-            endpoint=completion.endpoint,
-            response_id=completion.response_id,
-            prompt_tokens=_optional_int(usage.get("prompt_tokens")),
-            completion_tokens=_optional_int(usage.get("completion_tokens")),
-            total_tokens=_optional_int(usage.get("total_tokens")),
-            raw_usage=usage or None,
-        )
+        result.llm = completion_metadata(completion)
     return result
-
-
-def _optional_int(value: Any) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None

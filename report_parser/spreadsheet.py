@@ -38,21 +38,15 @@ def read_xls_rows(
     column_index = _column_to_index(column) if column is not None else None
 
     rows: list[SpreadsheetRow] = []
-    start_row = 1 if skip_header else 0
-    for row_index in range(start_row, worksheet.nrows):
-        text = (
-            _cell_to_text(
-                worksheet.cell(row_index, column_index),
-                datemode=getattr(workbook, "datemode", 0),
-                xlrd=xlrd,
-            )
+    datemode = getattr(workbook, "datemode", 0)
+    for row_index in range(1 if skip_header else 0, worksheet.nrows):
+        cells = (
+            [worksheet.cell(row_index, column_index)]
             if column_index is not None
-            else _row_to_text(
-                worksheet.row(row_index),
-                datemode=getattr(workbook, "datemode", 0),
-                xlrd=xlrd,
-            )
+            else worksheet.row(row_index)
         )
+        values = (_cell_to_text(cell, datemode=datemode, xlrd=xlrd) for cell in cells)
+        text = "\t".join(filter(None, values))
         if not text:
             continue
         row_number = row_index + 1
@@ -155,36 +149,12 @@ def _sheet_to_index(workbook: Any, sheet: int | str) -> int:
     return workbook.sheet_names().index(sheet)
 
 
-def _row_to_text(row: list[Any], *, datemode: int, xlrd: Any) -> str:
-    values = [
-        text
-        for cell in row
-        if (text := _cell_to_text(cell, datemode=datemode, xlrd=xlrd))
-    ]
-    return "\t".join(values)
-
-
 def _cell_to_text(cell: Any, *, datemode: int, xlrd: Any) -> str:
-    value = getattr(cell, "value", cell)
-    cell_type = getattr(cell, "ctype", None)
-
-    if value in (None, ""):
-        return ""
-
-    if cell_type == getattr(xlrd, "XL_CELL_DATE", object()):
-        try:
-            return xlrd.xldate.xldate_as_datetime(value, datemode).isoformat(
-                sep=" "
-            )
-        except Exception:
-            return str(value).strip()
-
-    if cell_type == getattr(xlrd, "XL_CELL_BOOLEAN", object()):
-        return "true" if bool(value) else "false"
-
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-
+    value = _cell_value_for_write(cell, datemode=datemode, xlrd=xlrd)
+    if value != "" and getattr(cell, "ctype", None) == getattr(
+        xlrd, "XL_CELL_BOOLEAN", object()
+    ):
+        return "true" if value else "false"
     return str(value).strip()
 
 
@@ -195,7 +165,10 @@ def _cell_value_for_write(cell: Any, *, datemode: int, xlrd: Any) -> object:
     if value in (None, ""):
         return ""
     if cell_type == getattr(xlrd, "XL_CELL_DATE", object()):
-        return _cell_to_text(cell, datemode=datemode, xlrd=xlrd)
+        try:
+            return xlrd.xldate.xldate_as_datetime(value, datemode).isoformat(sep=" ")
+        except Exception:
+            return str(value).strip()
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value

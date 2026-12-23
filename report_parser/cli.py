@@ -6,7 +6,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .batch import DEFAULT_LESION_PROMPT, generate_for_rows, read_input_rows
+from .batch import (
+    DEFAULT_LESION_PROMPT,
+    generate_for_rows,
+    is_xls_input,
+    read_input_rows,
+)
 from .client import LLMConfig
 from .models import ReportSummaryTable
 from .parser import ReportParser
@@ -80,25 +85,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     config_data = LLMConfig.from_env().model_dump()
-    for key in (
-        "provider",
-        "transport",
-        "ssh_host",
-        "base_url",
-        "model",
-        "api_key",
-        "endpoint_path",
-        "timeout_seconds",
-    ):
-        value = getattr(args, key)
-        if value is not None:
+    for key, value in vars(args).items():
+        if key in config_data and value is not None:
             config_data[key] = value
 
+    sheet = _parse_sheet(args.xls_sheet)
     report_path = args.report.expanduser()
     rows = read_input_rows(
         report_path,
         input_format=args.input_format,
-        sheet=_parse_sheet(args.xls_sheet),
+        sheet=sheet,
         column=args.xls_column,
         skip_header=args.skip_header,
     )
@@ -113,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             prompt=args.raw_prompt,
             config=LLMConfig.model_validate(config_data),
         )
-        if _is_xls_input(report_path, args.input_format):
+        if is_xls_input(report_path, args.input_format):
             output_path = (
                 args.output.expanduser()
                 if args.output is not None
@@ -126,12 +122,12 @@ def main(argv: list[str] | None = None) -> int:
                 values_by_row_number={
                     row.row_number: row.answer for row in payload.rows
                 },
-                sheet=_parse_sheet(args.xls_sheet),
+                sheet=sheet,
                 header=args.result_column_header,
                 skip_header=args.skip_header,
             )
             payload.output_file = str(output_path)
-        _dump_json(payload.model_dump(mode="json"))
+        _dump_json(payload)
         return 0
 
     parser_client = ReportParser(LLMConfig.model_validate(config_data))
@@ -144,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = results[0]
     else:
         payload = results
-    _dump_json(_payload_to_json(payload))
+    _dump_json(payload)
     return 0
 
 
@@ -153,12 +149,6 @@ def _parse_sheet(value: str) -> int | str:
         return int(value)
     except ValueError:
         return value
-
-
-def _is_xls_input(path: Path, input_format: str) -> bool:
-    return input_format == "xls" or (
-        input_format == "auto" and path.suffix.lower() == ".xls"
-    )
 
 
 def _default_xls_output_path(input_path: Path) -> Path:
@@ -174,13 +164,11 @@ def _check_not_same_file(input_path: Path, output_path: Path) -> None:
         raise ValueError("Refusing to overwrite the input .xls file")
 
 
-def _payload_to_json(payload: Any) -> Any:
-    if isinstance(payload, list):
-        return [item.model_dump(mode="json") for item in payload]
-    return payload.model_dump(mode="json")
-
-
 def _dump_json(payload: Any) -> None:
+    if isinstance(payload, list):
+        payload = [item.model_dump(mode="json") for item in payload]
+    else:
+        payload = payload.model_dump(mode="json")
     json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
 

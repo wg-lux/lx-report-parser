@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import re
-
 try:
     import report_parser_rust_backend as _backend
 except ImportError:  # pragma: no cover - exercised only without compiled extension.
@@ -12,24 +10,12 @@ def normalize_report_text(text: str) -> str:
     if _backend is not None:
         return _backend.normalize_report_text(text)
 
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines: list[str] = []
-    previous_blank = False
-    for raw_line in normalized.splitlines():
-        compact = " ".join(raw_line.split())
-        if not compact:
-            if not previous_blank:
-                lines.append("")
-            previous_blank = True
-            continue
-        previous_blank = False
-        lines.append(compact)
-
-    while lines and not lines[0]:
-        lines.pop(0)
-    while lines and not lines[-1]:
-        lines.pop()
-    return "\n".join(lines)
+    for line in text.splitlines():
+        compact = " ".join(line.split())
+        if compact or (lines and lines[-1]):
+            lines.append(compact)
+    return "\n".join(lines).rstrip("\n")
 
 
 def _is_section_header(line: str) -> bool:
@@ -49,7 +35,10 @@ def extract_report_sections(text: str) -> list[tuple[str, str]]:
     if _backend is not None:
         return list(_backend.extract_report_sections(text))
 
-    normalized = normalize_report_text(text)
+    return _sections_from_normalized(normalize_report_text(text))
+
+
+def _sections_from_normalized(normalized: str) -> list[tuple[str, str]]:
     if not normalized:
         return []
 
@@ -58,22 +47,17 @@ def extract_report_sections(text: str) -> list[tuple[str, str]]:
     current_lines: list[str] = []
     for line in normalized.splitlines():
         if _is_section_header(line):
-            if current_lines:
-                sections.append((current_title, current_lines))
-                current_lines = []
-            current_title = re.sub(r"\s+", " ", line.strip().rstrip(":"))
+            current_title = line.rstrip(":")
+            current_lines = []
             continue
+        if not current_lines:
+            sections.append((current_title, current_lines))
         current_lines.append(line)
-
-    if current_lines:
-        sections.append((current_title, current_lines))
 
     if not sections:
         return [("report", normalized)]
     return [
-        (title, "\n".join(lines).strip())
-        for title, lines in sections
-        if "\n".join(lines).strip()
+        (title, body) for title, lines in sections if (body := "\n".join(lines).strip())
     ]
 
 
@@ -82,8 +66,6 @@ def report_text_stats(text: str) -> tuple[int, int, int]:
         return _backend.report_text_stats(text)
 
     normalized = normalize_report_text(text)
-    if not normalized:
-        return (0, 0, 0)
     return (len(normalized), len(normalized.split()), len(normalized.splitlines()))
 
 
@@ -93,7 +75,7 @@ def build_report_prompt(report_text: str, schema_json: str) -> str:
 
     normalized = normalize_report_text(report_text)
     sections = "\n\n".join(
-        f"## {title}\n{body}" for title, body in extract_report_sections(normalized)
+        f"## {title}\n{body}" for title, body in _sections_from_normalized(normalized)
     )
     return (
         "Parse the medical report into the requested STANDARD.md structure.\n"
@@ -117,34 +99,27 @@ def extract_json_object(text: str) -> str:
     if _backend is not None:
         return _backend.extract_json_object(text)
 
-    start_index: int | None = None
+    error = "no JSON object found in LLM response"
+    start = text.find("{")
+    if start < 0:
+        raise ValueError(error)
+
     depth = 0
-    in_string = False
-    escaped = False
-
-    for idx, char in enumerate(text):
-        if start_index is None:
-            if char == "{":
-                start_index = idx
-                depth = 1
-            continue
-
+    in_string = escaped = False
+    for idx in range(start, len(text)):
+        char = text[idx]
         if escaped:
             escaped = False
-            continue
-        if char == "\\" and in_string:
+        elif in_string and char == "\\":
             escaped = True
-            continue
-        if char == '"':
+        elif char == '"':
             in_string = not in_string
-            continue
-        if in_string:
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start_index : idx + 1]
+        elif not in_string:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start : idx + 1]
 
-    raise ValueError("no JSON object found in LLM response")
+    raise ValueError(error)

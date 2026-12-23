@@ -4,28 +4,15 @@ use pyo3::prelude::*;
 fn normalize_report_text_impl(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = Vec::new();
-    let mut previous_blank = false;
-
     for raw_line in normalized.lines() {
         let compact = raw_line.split_whitespace().collect::<Vec<_>>().join(" ");
-        if compact.is_empty() {
-            if !previous_blank {
-                lines.push(String::new());
-            }
-            previous_blank = true;
-            continue;
+        if !compact.is_empty() || lines.last().is_some_and(|line| !line.is_empty()) {
+            lines.push(compact);
         }
-        previous_blank = false;
-        lines.push(compact);
     }
-
-    while lines.first().is_some_and(|line| line.is_empty()) {
-        lines.remove(0);
-    }
-    while lines.last().is_some_and(|line| line.is_empty()) {
+    if lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
-
     lines.join("\n")
 }
 
@@ -48,66 +35,50 @@ fn is_section_header(line: &str) -> bool {
     uppercase * 100 / letters.len() >= 80
 }
 
-fn clean_section_title(line: &str) -> String {
-    line.trim()
-        .trim_end_matches(':')
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+fn extract_report_sections_impl(text: &str) -> Vec<(String, String)> {
+    sections_from_normalized(&normalize_report_text_impl(text))
 }
 
-fn extract_report_sections_impl(text: &str) -> Vec<(String, String)> {
-    let normalized = normalize_report_text_impl(text);
-    if normalized.is_empty() {
-        return Vec::new();
-    }
-
-    let mut sections: Vec<(String, Vec<String>)> = Vec::new();
-    let mut current_title = String::from("report");
-    let mut current_lines: Vec<String> = Vec::new();
-
+fn sections_from_normalized(normalized: &str) -> Vec<(String, String)> {
+    let mut sections = Vec::new();
+    let mut title = "report";
+    let mut lines = Vec::new();
     for line in normalized.lines() {
         if is_section_header(line) {
-            if !current_lines.is_empty() {
-                sections.push((current_title, current_lines));
-                current_lines = Vec::new();
+            if !lines.is_empty() {
+                sections.push((title, std::mem::take(&mut lines)));
             }
-            current_title = clean_section_title(line);
-            continue;
+            title = line.trim_end_matches(':').trim_end();
+        } else {
+            lines.push(line);
         }
-        current_lines.push(line.to_string());
     }
-
-    if !current_lines.is_empty() {
-        sections.push((current_title, current_lines));
+    if !lines.is_empty() {
+        sections.push((title, lines));
     }
-
-    if sections.is_empty() {
-        return vec![(String::from("report"), normalized)];
+    if sections.is_empty() && !normalized.is_empty() {
+        return vec![("report".to_string(), normalized.to_string())];
     }
 
     sections
         .into_iter()
-        .map(|(title, lines)| (title, lines.join("\n").trim().to_string()))
+        .map(|(title, lines)| (title.to_string(), lines.join("\n").trim().to_string()))
         .filter(|(_, body)| !body.is_empty())
         .collect()
 }
 
 fn report_text_stats_impl(text: &str) -> (usize, usize, usize) {
     let normalized = normalize_report_text_impl(text);
-    let char_count = normalized.chars().count();
-    let word_count = normalized.split_whitespace().count();
-    let line_count = if normalized.is_empty() {
-        0
-    } else {
-        normalized.lines().count()
-    };
-    (char_count, word_count, line_count)
+    (
+        normalized.chars().count(),
+        normalized.split_whitespace().count(),
+        normalized.lines().count(),
+    )
 }
 
 fn build_report_prompt_impl(report_text: &str, schema_json: &str) -> String {
     let normalized = normalize_report_text_impl(report_text);
-    let sections = extract_report_sections_impl(&normalized)
+    let sections = sections_from_normalized(&normalized)
         .into_iter()
         .map(|(title, body)| format!("## {title}\n{body}"))
         .collect::<Vec<_>>()
@@ -132,51 +103,26 @@ fn build_report_prompt_impl(report_text: &str, schema_json: &str) -> String {
 }
 
 fn extract_json_object_impl(text: &str) -> Option<String> {
-    let mut start_index: Option<usize> = None;
-    let mut depth = 0_i32;
+    let start = text.find('{')?;
+    let mut depth = 0;
     let mut in_string = false;
     let mut escaped = false;
-
-    for (idx, ch) in text.char_indices() {
-        if start_index.is_none() {
-            if ch == '{' {
-                start_index = Some(idx);
-                depth = 1;
+    for (idx, ch) in text[start..].char_indices() {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if in_string => escaped = true,
+            '"' => in_string = !in_string,
+            _ if in_string => (),
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(text[start..=start + idx].to_string());
+                }
             }
-            continue;
-        }
-
-        if escaped {
-            escaped = false;
-            continue;
-        }
-
-        if ch == '\\' && in_string {
-            escaped = true;
-            continue;
-        }
-
-        if ch == '"' {
-            in_string = !in_string;
-            continue;
-        }
-
-        if in_string {
-            continue;
-        }
-
-        if ch == '{' {
-            depth += 1;
-        } else if ch == '}' {
-            depth -= 1;
-            if depth == 0 {
-                let start = start_index.expect("start index exists when depth is tracked");
-                let end = idx + ch.len_utf8();
-                return Some(text[start..end].to_string());
-            }
+            _ => (),
         }
     }
-
     None
 }
 

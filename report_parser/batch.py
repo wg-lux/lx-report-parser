@@ -6,14 +6,18 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .client import LLMClient, LLMCompletion, LLMConfig, build_llm_client
+from .client import (
+    LLMClient,
+    LLMCompletion,
+    LLMConfig,
+    build_llm_client,
+    completion_metadata,
+)
 from .models import LLMMetadata
 from .spreadsheet import SpreadsheetRow, read_xls_rows
 
 
-DEFAULT_LESION_PROMPT = (
-    "Enthält der Befund eine läsion > 20 mm oder > 2 cm?. Antworte ausschließlich mit ja oder nein."
-)
+DEFAULT_LESION_PROMPT = "Enthält der Befund eine läsion > 20 mm oder > 2 cm?. Antworte ausschließlich mit ja oder nein."
 
 
 class LineGenerateResult(BaseModel):
@@ -35,6 +39,12 @@ class LineGenerateBatch(BaseModel):
     rows: list[LineGenerateResult] = Field(default_factory=list)
 
 
+def is_xls_input(path: Path, input_format: str) -> bool:
+    return input_format == "xls" or (
+        input_format == "auto" and path.suffix.lower() == ".xls"
+    )
+
+
 def read_input_rows(
     path: str | Path,
     *,
@@ -44,26 +54,18 @@ def read_input_rows(
     skip_header: bool = False,
 ) -> list[SpreadsheetRow]:
     source_path = Path(path).expanduser()
-    resolved_format = input_format
-    if resolved_format == "auto":
-        resolved_format = "xls" if source_path.suffix.lower() == ".xls" else "text"
-
-    if resolved_format == "xls":
+    if is_xls_input(source_path, input_format):
         return read_xls_rows(
             source_path,
             sheet=sheet,
             column=column,
             skip_header=skip_header,
         )
-    if resolved_format == "text":
+    if input_format in {"text", "auto"}:
         text = source_path.read_text(encoding="utf-8").strip()
-        return [
-            SpreadsheetRow(
-                row_number=1,
-                report_name=source_path.name,
-                text=text,
-            )
-        ] if text else []
+        if not text:
+            return []
+        return [SpreadsheetRow(row_number=1, report_name=source_path.name, text=text)]
 
     raise ValueError(f"unsupported input format: {input_format}")
 
@@ -111,7 +113,7 @@ def normalize_yes_no_response(response: str) -> str:
         return parsed
 
     normalized = stripped.casefold()
-    first_token = re.split(r"[\s,.;:!?]+", normalized, maxsplit=1)[0].strip('"\'`')
+    first_token = re.split(r"[\s,.;:!?]+", normalized, maxsplit=1)[0].strip("\"'`")
     if first_token in {"yes", "ja", "true", "1"}:
         return "ja"
     if first_token in {"no", "nein", "false", "0"}:
@@ -123,33 +125,14 @@ def _line_result_from_completion(
     row: SpreadsheetRow,
     completion: LLMCompletion,
 ) -> LineGenerateResult:
-    usage = completion.usage or {}
     return LineGenerateResult(
         row_number=row.row_number,
         report_name=row.report_name,
         source_text=row.text,
         response=completion.content,
         answer=normalize_yes_no_response(completion.content),
-        llm=LLMMetadata(
-            provider=completion.provider,
-            model=completion.model,
-            endpoint=completion.endpoint,
-            response_id=completion.response_id,
-            prompt_tokens=_optional_int(usage.get("prompt_tokens")),
-            completion_tokens=_optional_int(usage.get("completion_tokens")),
-            total_tokens=_optional_int(usage.get("total_tokens")),
-            raw_usage=usage or None,
-        ),
+        llm=completion_metadata(completion),
     )
-
-
-def _optional_int(value: object) -> int | None:
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_json_answer(response: str) -> str | None:
@@ -158,18 +141,15 @@ def _parse_json_answer(response: str) -> str | None:
     except json.JSONDecodeError:
         return None
 
-    if isinstance(payload, bool):
-        return "yes" if payload else "no"
-    if isinstance(payload, str):
-        parsed = normalize_yes_no_response(payload)
-        return parsed if parsed != "unknown" else None
-    if isinstance(payload, dict):
-        for key in ("answer", "lesion", "contains_lesion", "result"):
-            value = payload.get(key)
-            if isinstance(value, bool):
-                return "yes" if value else "no"
-            if isinstance(value, str):
-                parsed = normalize_yes_no_response(value)
-                if parsed != "unknown":
-                    return parsed
+    keys = ("answer", "lesion", "contains_lesion", "result")
+    values = (
+        [payload.get(key) for key in keys] if isinstance(payload, dict) else [payload]
+    )
+    for value in values:
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, str):
+            parsed = normalize_yes_no_response(value)
+            if parsed != "unknown":
+                return parsed
     return None
