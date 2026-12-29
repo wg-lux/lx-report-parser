@@ -113,10 +113,10 @@ def normalize_yes_no_response(response: str) -> str:
     normalized = stripped.casefold()
     first_token = re.split(r"[\s,.;:!?]+", normalized, maxsplit=1)[0].strip('"\'`')
     if first_token in {"yes", "ja", "true", "1"}:
-        return "ja"
+        return "yes"
     if first_token in {"no", "nein", "false", "0"}:
-        return "nein"
-    return "unbekannt"
+        return "no"
+    return "unknown"
 
 
 def _line_result_from_completion(
